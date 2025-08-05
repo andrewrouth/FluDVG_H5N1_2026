@@ -1,18 +1,6 @@
-import numpy as np
-import matplotlib.pyplot as plt
-import re
-import glob
-from scipy import stats
 import pickle
-from scipy.stats import pearsonr
-from sklearn.metrics.pairwise import cosine_similarity
-import math
-import seaborn as sns
-
-
-#from matplotlib.colors import LinearSegmentedColormap
-
-cigar_regex = re.compile(r"[^\W\d_]+|\d+")
+from scipy.sparse import vstack, csr_matrix
+import pandas as pd
 
 animals = [
     'Blackbird', 'Cattle', 'Chicken', 'Cat', 'Grackle', 'Skunk', 'Raccoon',
@@ -92,29 +80,17 @@ custom_colors = {"Bird (Non-Fowl)": "red",
                 "Mammal": "green",
                 "Other": "black"}
 
-Groupings = dict(zip(animals, classification))
+Groupings = dict(zip(animals, classification)) 
 
-Segments = ['PP755587.1_PB1-F2',
-            'PP755588.1_PB2',
-            'PP755586.1_PA-X',
-            'PP755581.1_HA',
-            'PP755584.1_NP',
-            'PP755583.1_NA',
-            'PP755582.1_M1',
-            'PP755585.1_NS1']   
- 
-rainbow_colors = ['#FF0000', '#FF7F00', '#FFFF00', '#00FF00', '#0000FF', '#4B0082', '#8A2BE2', '#FF69B4']
-SegmentColours = dict(zip(Segments, rainbow_colors))
-
-PadLength = 140
-SegmentLengths={'PP755587.1_PB1-F2':2567,
-                'PP755588.1_PB2':2560,
-                'PP755586.1_PA-X':2431,
-                'PP755581.1_HA':1984,
-                'PP755584.1_NP':1777,
-                'PP755583.1_NA':1690,
-                'PP755582.1_M1':1262,
-                'PP755585.1_NS1':1116} ##Includes 140nts of Pad on front and back
+PadLength = 0
+Segments =  {'PB1': 2274,
+             'PB2': 2280,
+             'PA': 2151,
+             'HA': 1704,
+             'NP': 1497,
+             'NA': 1410,
+             'MP': 982,
+             'NS': 838}
 
 Codons = {'ACC': 'T', 'GTC': 'V', 'ACA': 'T', 'ACG': 'T',
           'GTT': 'V', 'AAC': 'N', 'CCT': 'P', 'TGG': 'W',
@@ -146,7 +122,7 @@ def Rev_Comp(Seq):
         return ''.join(letters)[::-1]
     
 def AA(Nt, Mut, Segment):
-    GeneLength = SegmentLengths[Segment]
+    GeneLength = Segments[Segment]
     if Nt > PadLength and Nt < GeneLength - PadLength:
         AdNt = Nt - PadLength
         CodonStart = AdNt - (AdNt-1)%3
@@ -165,7 +141,7 @@ def AA(Nt, Mut, Segment):
             pass#return 'Synonymous'
 
 Refs = {}
-File = '../Genomes/H5N1_24-008749-002_padded140FB.fasta'
+File = 'BaseRef.fasta'
 with open(File, 'r') as FASTAIN:
     line = FASTAIN.readline().rstrip()
     seq = ''
@@ -188,7 +164,7 @@ class MetaData(object):
         for attribute, value in zip(Header, line):
             setattr(self, attribute, value)
         try:
-            self.Group = Groupings[self.HOST]
+            self.Group = Groupings[self.Host]
         except: 
             self.Group = 'Other'
         self.DVGs = {i:0 for i in Segments}
@@ -206,33 +182,40 @@ class MetaData(object):
         return self.Name
 
 Files = []
-Samples = {}        
-with open('../Metadata/SraRunTable_All_PRJNA1102327.txt', 'r') as In:
+Samples = {}   
+Absent = 0     
+PassFiles = set()
+FailFiles = set()
+with open('SraRunTable_automated_30Jul25.tsv', 'r') as In:
     MetaHeader = In.readline().rstrip().split('\t')
     Data = In.readline()
     while Data:
         data = Data.split('\t')
         try:
-            open('../Final_DVG_reports/' + data[0] + '_DVG_D30N.report.txt','r')
+            open('DVG_Reports_30Jul25/' + data[0] + '_DVG.report.txt','r')
             Files.append(data[0])
+            Samples[data[0]] = MetaData(MetaHeader, data)
         except:
-            print(data[0], " is Absent")
-        Samples[data[0]] = MetaData(MetaHeader, data)
-        Data = In.readline()
+            Absent += 1
+            FailFiles.add(data[0])
+            print('Absent: ' + data[0])
+        Data = In.readline()        
+print(str(Absent) + " files are Absent")
+
 
 Hosts = {}
 Sources = {}
 Types = {}
 for i in Samples:
-    if Samples[i].HOST in Hosts:
-        Hosts[Samples[i].HOST] += 1
+    if Samples[i].Host in Hosts:
+        Hosts[Samples[i].Host] += 1
     else:
-        Hosts[Samples[i].HOST] = 1          
+        Hosts[Samples[i].Host] = 1          
     if Samples[i].isolation_source in Sources:
         Sources[Samples[i].isolation_source] += 1
     else:
         Sources[Samples[i].isolation_source] = 1
-    Samples[i].SampleSummary = Samples[i].HOST.lower() + "_" + Samples[i].isolation_source.lower()
+    Samples[i].SampleSummary = Samples[i].Host.lower() + "_" + Samples[i].isolation_source.lower()
     if Samples[i].SampleSummary in Types:
         Types[Samples[i].SampleSummary] += 1
     else:
@@ -248,128 +231,105 @@ AllVirusGenotypes = {}
 AllSegmentGenotypes = {i:{} for i in Segments}  
 
 n=0
+print("Compiling DVG reports, Recombinations and Mapping States from Files")
+
 for File in Files:
-    with open('../Final_DVG_reports/' + File + '_DVG_D30N.report.txt','r') as In:
-        Data = In.readline()
-        while Data:
-            Segment, x, Freq = Data.split()
-            DVGs[Segment][n] = float(Freq[:-1])
-            Samples[File].DVGs[Segment] = float(Freq[:-1]) 
-            Data = In.readline()    
-    with open('../Final_Changes/' + File + '.changes.txt','r') as In:
-        Data = In.readline()
-        while Data:
-            Segment, SNV = Data.rstrip().split(",")
-            SNVed = cigar_regex.findall(SNV)
-            if int(SNVed[1]) > PadLength and int(SNVed[1]) < SegmentLengths[Segment] - PadLength:
-                if SNV in SNVs[Segment]:
-                    SNVs[Segment][SNV] += 1
-                else:
-                    SNVs[Segment][SNV] = 1
-                Samples[File].SNVs[Segment].append(SNV)
-                AASNV = AA(int(SNVed[1]), SNVed[2], Segment)
-                Samples[File].AASNVs[Segment].append(AASNV)
-            else:
-                pass
-            Data = In.readline() 
-    with open('../Final_Changes/' + File + '.vcf.MVs_2.txt','r') as In:
-        Data = In.readline()
-        while Data:
-            Segment, RefNt, Coord, MVNt, Ratio = Data.rstrip().split()
-            MV = RefNt + Coord + MVNt
-            if int(Coord) > PadLength and int(Coord) < SegmentLengths[Segment] - PadLength:
-                if MV not in MVs[Segment]:
-                    MVs[Segment][MV] = [0.0]*N
-                    MVs[Segment][MV][n] = float(Ratio)
-                else:
-                    MVs[Segment][MV][n] = float(Ratio)
-                if MVNt != RefNt:
-                    Samples[File].MVs[Segment][MV] = float(Ratio)
-                    AAMV = AA(int(Coord), MVNt, Segment)
-                    Samples[File].AAMVs[Segment][AAMV] = float(Ratio)
-                else:
-                    pass #no need to add 
-            else:
-                pass
-            Data = In.readline() 
-    with open('../Final_IntraBED/' + File + '_ViReMa_comb_Recombination_Results.bed','r') as In:
-        Header = In.readline()
-        Data = In.readline()
-        while Data:
-            Data = Data.split()
-            Segment = Data[0].split("_pilon")[0]
-            Event = Data[1] + "_" + Data[2]# + "_" + Data[5]
-            Count = int(Data[4])
-            Gap = max(int(Data[1]), int(Data[2])) - min(int(Data[1]), int(Data[2])) - 1
-            #if Data[5] == '+':
-            if Gap > 24:
-                if Event not in Events[Segment]:
-                    Events[Segment][Event] = [0.0]*N
-                    Events[Segment][Event][n] = Count
-                else:
-                    Events[Segment][Event][n] = Count
-                Samples[File].Events[Segment][Event] = Count
-            else:
-                if Event not in MicroEvents[Segment]:
-                    MicroEvents[Segment][Event] = [0.0]*N
-                    MicroEvents[Segment][Event][n] = Count
-                else:
-                    MicroEvents[Segment][Event][n] = Count
-                Samples[File].MicroEvents[Segment][Event] = Count
+    try:
+        with open('DVG_Reports_30Jul25/' + File + '_DVG.report.txt','r') as In:
             Data = In.readline()
-    with open('../Final_Mapping_Stats/' + File + '_ViReMa_1.coverage-stats.txt','r') as In:
-        Header = In.readline()
-        Data = In.readline()
-        while Data:
-            Data = Data.split()
-            Segment = Data[0].split("_pilon")[0]
-            Numreads = int(Data[3])
-            Samples[File].ReadCountsR1[Segment] = Numreads
+            while Data:
+                Segment, x, Freq = Data.split()
+                DVGs[Segment][n] = float(Freq[:-1])
+                Samples[File].DVGs[Segment] = float(Freq[:-1]) 
+                Data = In.readline()    
+    
+        with open('IntraBED_30Jul25/' + File + '_ViReMa_comb_Recombination_Results.bed','r') as In:
+            Header = In.readline()
             Data = In.readline()
-    with open('../Final_Mapping_Stats/' + File + '_ViReMa_2.coverage-stats.txt','r') as In:
-        Header = In.readline()
-        Data = In.readline()
-        while Data:
-            Data = Data.split()
-            Segment = Data[0].split("_pilon")[0]
-            Numreads = int(Data[3])
-            Samples[File].ReadCountsR2[Segment] = Numreads
-            Data = In.readline()
-    for DatedFile in glob.glob('../Genomes/' + File + '*.tsv'):
-        In = open(DatedFile,'r')
-        Header = In.readline().split('\t')
-        Data = In.readline().split('\t')
-        Samples[File].VirusGenotype = Data[3]
-        if Data[3] not in AllVirusGenotypes:
-            AllVirusGenotypes[Data[3]] = 1
-        else:
-            AllVirusGenotypes[Data[3]] += 1
-        SegmentGenotypes = Data[4].split()
-        for i in SegmentGenotypes:
-            Segment, SegmentGenotype = i.split(':')
-            SegmentGenotype = SegmentGenotype.split(',')[0]
-            for j in AllSegmentGenotypes:
-                if Segment in j:
-                    if SegmentGenotype not in AllSegmentGenotypes[j]:
-                        AllSegmentGenotypes[j][SegmentGenotype] = 1
+            while Data:
+                Data = Data.split()
+                Segment = Data[0].split("_")[2]
+                Event = Data[1] + "_" + Data[2]# + "_" + Data[5]
+                Count = int(Data[4])
+                Gap = max(int(Data[1]), int(Data[2])) - min(int(Data[1]), int(Data[2])) - 1
+                #if Data[5] == '+':
+                if Gap > 24:
+                    if Event not in Events[Segment]:
+                        Events[Segment][Event] = [0]*N
+                        Events[Segment][Event][n] = Count
                     else:
-                        AllSegmentGenotypes[j][SegmentGenotype] += 1
-            for j in Samples[File].SegmentGenotypes:
-                if Segment in j:
-                    Samples[File].SegmentGenotypes[j] = SegmentGenotype
-        In.close()
-    for Segment in Segments:
-        Samples[File].ReadCounts[Segment] = Samples[File].ReadCountsR1[Segment] + Samples[File].ReadCountsR2[Segment]
-    n+=1
-    #print(n)
+                        Events[Segment][Event][n] = Count
+                    Samples[File].Events[Segment][Event] = Count
+                    #FileList.append(File)
+                else:
+                    if Event not in MicroEvents[Segment]:
+                        MicroEvents[Segment][Event] = [0]*N
+                        MicroEvents[Segment][Event][n] = Count
+                    else:
+                        MicroEvents[Segment][Event][n] = Count
+                    Samples[File].MicroEvents[Segment][Event] = Count
+                Data = In.readline()
+        with open('Final_Mapping_Stats/' + File + '_1.fastq.coverage-stats.txt','r') as In:
+            Header = In.readline()
+            Data = In.readline()
+            while Data:
+                Data = Data.split()
+                Segment = Data[0].split("_")[2]
+                Numreads = int(Data[3])
+                Samples[File].ReadCountsR1[Segment] = Numreads
+                Data = In.readline()
+        with open('Final_Mapping_Stats/' + File + '_2.fastq.coverage-stats.txt','r') as In:
+            Header = In.readline()
+            Data = In.readline()
+            while Data:
+                Data = Data.split()
+                Segment = Data[0].split("_")[2]
+                Numreads = int(Data[3])
+                Samples[File].ReadCountsR2[Segment] = Numreads
+                Data = In.readline()
+        for Segment in Segments:
+            Samples[File].ReadCounts[Segment] = Samples[File].ReadCountsR1[Segment] + Samples[File].ReadCountsR2[Segment]
+        n+=1
+    except:
+        FailFiles.add(File)
+        print("Error with file: " + File)
+    
+##Read in genotype from genoflu tsv file
+print("Compiling genotypes from File")
+with open('genoflu_results.tsv','r') as In:
+    Header = In.readline().split('\t')
+    Data = In.readline()
+    while Data:
+        Data = Data.split('\t')
+        if Data[0] not in Samples:
+            print(Data[0])
+            FailFiles.add(Data[0])
+        else:
+            Samples[Data[0]].VirusGenotype = Data[3]
+            if Data[3] not in AllVirusGenotypes:
+                AllVirusGenotypes[Data[3]] = 1
+            else:
+                AllVirusGenotypes[Data[3]] += 1
+            Samples[Data[0]].SegmentGenotypes = Data[4]
+        Data = In.readline()
+    
+for Sample in Samples:
+    if not hasattr(Samples[Sample], 'VirusGenotype'):
+        FailFiles.add(Sample)
+
+for Sample in Samples:
+    if Sample not in FailFiles:
+        PassFiles.add(Sample)
+print("Pass N: " + str(len(PassFiles)))
+print("Fail N: " + str(len(FailFiles)))
     
 #############################################    MAKING OUTPUT FILE
 MetaHeader = MetaHeader[:-1] #### REMOVE Final Empty 'Strain' Column
 SaveAttrStr = ['Group',
                'SampleSummary',
-               'VirusGenotype']
-SaveAttrDict = ['SegmentGenotypes',
-                'SNVs',
+               'VirusGenotype',
+               'SegmentGenotypes']
+SaveAttrDict = ['SNVs',
                 'AASNVs',
                 'MVs',
                 'AAMVs',
@@ -380,9 +340,10 @@ for i in SaveAttrDict:
     [SaveAttrDictHeader.append(i + ":" + j) for j in Segments]
 FinalHeader = MetaHeader + SaveAttrStr + SaveAttrDictHeader  
  
-Out = open('TestReport.tsv', 'w')
+print("Writing out TestReport")
+Out = open('FluDVG_Dataset_Report_30Jul25.tsv', 'w')
 Out.write('\t'.join(FinalHeader) + '\n')
-for File in Samples:
+for File in PassFiles:
     for i in MetaHeader:
         Out.write(getattr(Samples[File], i) + '\t')
     for i in SaveAttrStr:
@@ -394,13 +355,22 @@ for File in Samples:
     Out.write('\n')
 Out.close()
 
+EventsDF = {}
+for Segment in Events:
+    Event_ids = list(Events[Segment].keys())
+    sparse_rows = [csr_matrix(Events[Segment][Event]) for Event in Event_ids]
+    matrix = vstack(sparse_rows)  # shape: (n_samples, n_features)
+    df = pd.DataFrame.sparse.from_spmatrix(matrix, index=Event_ids, columns=Files)
+    EventsDF[Segment] = df
+
 AllData = [Samples,
            Files,
            N, 
            DVGs,
            SNVs,
            MVs,
-           Events,
+           #Events,
+           EventsDF,
            MicroEvents,
            AllVirusGenotypes,  
            AllSegmentGenotypes,
@@ -408,5 +378,26 @@ AllData = [Samples,
            Hosts,
            Sources,
            Types]
-with open('FinalSamplesDict.pkl', 'wb') as Out:
+
+print("Pickling all Data")
+with open('FluDVG_FinalSamplesDict_30Jul25.pkl', 'wb') as Out:
     pickle.dump(AllData, Out)
+    
+MostData = [Samples,
+           Files,
+           N, 
+           DVGs,
+           #SNVs,
+           #MVs,
+           #Events,
+           MicroEvents,
+           AllVirusGenotypes,  
+           AllSegmentGenotypes,
+           Groupings,
+           Hosts,
+           Sources,
+           Types]
+
+print("Pickling Some Data")
+with open('FluDVG_FinalSamplesDict_mRec_30Jul25.pkl', 'wb') as Out:
+    pickle.dump(MostData, Out)
