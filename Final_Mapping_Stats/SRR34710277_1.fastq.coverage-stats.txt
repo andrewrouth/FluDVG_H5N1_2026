@@ -1,0 +1,9 @@
+#rname	startpos	endpos	numreads	covbases	coverage	meandepth	meanbaseq	meanmapq
+Consensus_SRR34710277_PB2_cns_threshold_0.75_quality_20	1	2280	21958	2280	100	1414.19	32.9	255
+Consensus_SRR34710277_NA_cns_threshold_0.75_quality_20	1	1410	19951	1344	95.3191	2073.67	32.8	255
+Consensus_SRR34710277_NP_cns_threshold_0.75_quality_20	1	1497	29087	1497	100	2849.25	32.9	255
+Consensus_SRR34710277_NS_cns_threshold_0.75_quality_20	1	838	94234	838	100	16343.3	32.9	255
+Consensus_SRR34710277_PA_cns_threshold_0.75_quality_20	1	2151	15740	2151	100	1073.62	32.9	255
+Consensus_SRR34710277_MP_cns_threshold_0.75_quality_20	1	982	96488	982	100	14400	32.9	255
+Consensus_SRR34710277_HA_cns_threshold_0.75_quality_20	1	1704	25890	1704	100	2228.81	32.8	255
+Consensus_SRR34710277_PB1_cns_threshold_0.75_quality_20	1	2274	12816	2274	100	823.032	32.8	255
