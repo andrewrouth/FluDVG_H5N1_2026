@@ -1,3 +1,6 @@
 [submodule "flusra_dvg"]
 	path = flusra_dvg
 	url = https://github.com/andersen-lab/flusra_dvg/
+[submodule "H5N1-graphs-and-stats"]
+	path = H5N1-graphs-and-stats
+	url = https://github.com/rowancallumgreen/H5N1-graphs-and-stats
